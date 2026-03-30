@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Countries App</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background-color: #f5f5f5;
+        }
+    </style>
+</head>
+<body>
+    <div id="app"></div>
+
+    <script>
+        const { createApp, ref, computed, onMounted } = Vue;
+
+        // Countries Service
+        const API_BASE_URL = 'http://localhost:9099/locations-management/v1';
+
+        async function fetchCountries() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/countries`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return await response.json();
+            } catch (error) {
+                console.error('Error fetching countries:', error);
+                throw error;
+            }
+        }
+
+        async function fetchCountryById(id) {
+            try {
+                const response = await fetch(`${API_BASE_URL}/countries/id/${id}`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                return await response.json();
+            } catch (error) {
+                console.error(`Error fetching country with ID ${id}:`, error);
+                throw error;
+            }
+        }
+
+        // LoginInterface Component
+        const LoginInterface = {
+            template: `
+                <div class="login-container">
+                    <div class="login-card">
+                        <h1>Login</h1>
+                        <form @submit.prevent="handleLogin">
+                            <div class="form-group">
+                                <label for="username">Username</label>
+                                <input
+                                    id="username"
+                                    v-model="username"
+                                    type="text"
+                                    placeholder="Enter your username"
+                                    class="form-input"
+                                />
+                            </div>
+
+                            <div class="form-group">
+                                <label for="password">Password</label>
+                                <input
+                                    id="password"
+                                    v-model="password"
+                                    type="password"
+                                    placeholder="Enter your password"
+                                    class="form-input"
+                                />
+                                <div v-if="password" class="password-requirements">
+                                    <p :class="{ valid: hasMinLength, invalid: !hasMinLength }">
+                                        ✓ At least 8 characters
+                                    </p>
+                                    <p :class="{ valid: hasCapitalLetter, invalid: !hasCapitalLetter }">
+                                        ✓ At least one capital letter
+                                    </p>
+                                    <p :class="{ valid: hasNumber, invalid: !hasNumber }">
+                                        ✓ At least one number
+                                    </p>
+                                    <p :class="{ valid: hasSpecialChar, invalid: !hasSpecialChar }">
+                                        ✓ At least one special character
+                                    </p>
+                                </div>
+                            </div>
+
+                            <button
+                                type="submit"
+                                :disabled="!isFormValid"
+                                class="login-button"
+                            >
+                                Login
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            `,
+            setup(props, { emit }) {
+                const username = ref('');
+                const password = ref('');
+
+                const hasMinLength = computed(() => password.value.length >= 8);
+                const hasCapitalLetter = computed(() => /[A-Z]/.test(password.value));
+                const hasNumber = computed(() => /[0-9]/.test(password.value));
+                const hasSpecialChar = computed(() => /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password.value));
+
+                const isPasswordValid = computed(() =>
+                    hasMinLength.value &&
+                    hasCapitalLetter.value &&
+                    hasNumber.value &&
+                    hasSpecialChar.value
+                );
+
+                const isFormValid = computed(() =>
+                    username.value.trim() !== '' &&
+                    password.value.trim() !== '' &&
+                    isPasswordValid.value
+                );
+
+                const handleLogin = () => {
+                    console.log('Username:', username.value);
+                    console.log('Password:', password.value);
+                    emit('login', { username: username.value, password: password.value });
+                };
+
+                return {
+                    username,
+                    password,
+                    hasMinLength,
+                    hasCapitalLetter,
+                    hasNumber,
+                    hasSpecialChar,
+                    isFormValid,
+                    handleLogin
+                };
+            }
+        };
+
+        // Header Component
+        const Header = {
+            template: `
+                <header class="header">
+                    <div class="header-content">
+                        <div class="app-title">
+                            <h1>Countries App</h1>
+                        </div>
+                        <div v-if="isLoggedIn" class="user-info">
+                            <span class="username">{{ currentUser }}</span>
+                            <button @click="handleLogout" class="logout-button">
+                                Logout
+                            </button>
+                        </div>
+                    </div>
+                </header>
+            `,
+            props: ['isLoggedIn', 'currentUser'],
+            emits: ['logout'],
+            setup(props, { emit }) {
+                const handleLogout = () => {
+                    emit('logout');
+                };
+                return { handleLogout };
+            }
+        };
+
+        // CountriesListInterface Component
+        const CountriesListInterface = {
+            template: `
+                <div class="countries-list-container">
+                    <div class="countries-header">
+                        <h2>Countries</h2>
+                        <button @click="loadCountries" :disabled="loading" class="refresh-button">
+                            {{ loading ? 'Loading...' : 'Load Countries' }}
+                        </button>
+                    </div>
+
+                    <div v-if="error" class="error-message">
+                        {{ errorMessage }}
+                    </div>
+
+                    <div v-if="loading" class="loading">
+                        Loading countries...
+                    </div>
+
+                    <div v-if="countries.length && !loading" class="countries-grid">
+                        <div v-for="country in countries" :key="country.id" class="country-card">
+                            <h3>{{ country.name }}</h3>
+                            <p v-if="country.code" class="country-code">Code: {{ country.code }}</p>
+                            <button @click="viewCountryDetails(country.id)" class="view-more-button">
+                                View More
+                            </button>
+                        </div>
+                    </div>
+
+                    <div v-if="!loading && countries.length === 0" class="empty-message">
+                        <p>No countries found. Click "Load Countries" to fetch data.</p>
+                    </div>
+                </div>
+            `,
+            emits: ['view-country'],
+            setup(props, { emit }) {
+                const countries = ref([]);
+                const loading = ref(false);
+                const error = ref(null);
+
+                const errorMessage = computed(() => error.value);
+
+                const loadCountries = async () => {
+                    loading.value = true;
+                    error.value = null;
+                    try {
+                        const response = await fetchCountries();
+                        countries.value = Array.isArray(response) ? response : response.data || [];
+                        console.log('Countries loaded:', countries.value);
+                    } catch (err) {
+                        error.value = err.message;
+                        console.error('Error loading countries:', err);
+                    } finally {
+                        loading.value = false;
+                    }
+                };
+
+                const viewCountryDetails = (countryId) => {
+                    emit('view-country', countryId);
+                };
+
+                onMounted(() => {
+                    loadCountries();
+                });
+
+                return {
+                    countries,
+                    loading,
+                    error,
+                    errorMessage,
+                    loadCountries,
+                    viewCountryDetails
+                };
+            }
+        };
+
+        // CountryDetailsInterface Component
+        const CountryDetailsInterface = {
+            template: `
+                <div class="country-details-container">
+                    <div class="country-header">
+                        <button @click="goBack" class="back-button">← Back to Countries</button>
+                    </div>
+
+                    <div v-if="loading" class="loading">
+                        Loading country details...
+                    </div>
+
+                    <div v-if="error && !loading" class="error-message">
+                        {{ errorMessage }}
+                    </div>
+
+                    <div v-if="country && !loading" class="country-details-card">
+                        <h2>{{ country.name }}</h2>
+
+                        <div class="details-grid">
+                            <div v-if="country.code" class="detail-item">
+                                <label>Country Code</label>
+                                <p>{{ country.code }}</p>
+                            </div>
+
+                            <div v-if="country.id" class="detail-item">
+                                <label>ID</label>
+                                <p>{{ country.id }}</p>
+                            </div>
+
+                            <div v-if="country.capital" class="detail-item">
+                                <label>Capital</label>
+                                <p>{{ country.capital }}</p>
+                            </div>
+
+                            <div v-if="country.region" class="detail-item">
+                                <label>Region</label>
+                                <p>{{ country.region }}</p>
+                            </div>
+
+                            <div v-if="country.population" class="detail-item">
+                                <label>Population</label>
+                                <p>{{ formattedPopulation }}</p>
+                            </div>
+
+                            <div v-if="country.area" class="detail-item">
+                                <label>Area (km²)</label>
+                                <p>{{ country.area }}</p>
+                            </div>
+
+                            <div v-if="country.languages" class="detail-item full-width">
+                                <label>Languages</label>
+                                <p>{{ country.languages }}</p>
+                            </div>
+
+                            <div v-if="country.timezone" class="detail-item full-width">
+                                <label>Timezone</label>
+                                <p>{{ country.timezone }}</p>
+                            </div>
+
+                            <div v-if="country.currency" class="detail-item full-width">
+                                <label>Currency</label>
+                                <p>{{ country.currency }}</p>
+                            </div>
+                        </div>
+
+                        <details class="raw-data">
+                            <summary>View Raw Data</summary>
+                            <pre>{{ JSON.stringify(country, null, 2) }}</pre>
+                        </details>
+                    </div>
+                </div>
+            `,
+            props: ['countryId'],
+            emits: ['back'],
+            setup(props, { emit }) {
+                const country = ref(null);
+                const loading = ref(false);
+                const error = ref(null);
+
+                const errorMessage = computed(() => error.value);
+
+                const formattedPopulation = computed(() => {
+                    if (!country.value?.population) return 'N/A';
+                    return new Intl.NumberFormat().format(country.value.population);
+                });
+
+                const loadCountryDetails = async () => {
+                    loading.value = true;
+                    error.value = null;
+                    try {
+                        const response = await fetchCountryById(props.countryId);
+                        country.value = Array.isArray(response) ? response[0] : response.data || response;
+                        console.log('Country details loaded:', country.value);
+                    } catch (err) {
+                        error.value = err.message;
+                        console.error('Error loading country details:', err);
+                    } finally {
+                        loading.value = false;
+                    }
+                };
+
+                const goBack = () => {
+                    emit('back');
+                };
+
+                onMounted(() => {
+                    loadCountryDetails();
+                });
+
+                return {
+                    country,
+                    loading,
+                    error,
+                    errorMessage,
+                    formattedPopulation,
+                    goBack
+                };
+            }
+        };
+
+        // Main App Component
+        const App = {
+            template: `
+                <div class="app">
+                    <Header
+                        :is-logged-in="isLoggedIn"
+                        :current-user="currentUser"
+                        @logout="handleLogout"
+                    />
+
+                    <main class="main-content">
+                        <LoginInterface v-if="!isLoggedIn" @login="handleLogin" />
+
+                        <template v-else>
+                            <CountriesListInterface
+                                v-if="currentView === 'list'"
+                                @view-country="handleViewCountry"
+                            />
+
+                            <CountryDetailsInterface
+                                v-if="currentView === 'details'"
+                                :country-id="selectedCountryId"
+                                @back="handleBackToList"
+                            />
+                        </template>
+                    </main>
+                </div>
+            `,
+            components: {
+                LoginInterface,
+                Header,
+                CountriesListInterface,
+                CountryDetailsInterface
+            },
+            setup() {
+                const isLoggedIn = ref(false);
+                const currentUser = ref('');
+                const currentView = ref('list');
+                const selectedCountryId = ref(null);
+
+                const handleLogin = (credentials) => {
+                    currentUser.value = credentials.username;
+                    isLoggedIn.value = true;
+                    currentView.value = 'list';
+                };
+
+                const handleLogout = () => {
+                    isLoggedIn.value = false;
+                    currentUser.value = '';
+                    currentView.value = 'list';
+                    selectedCountryId.value = null;
+                };
+
+                const handleViewCountry = (countryId) => {
+                    selectedCountryId.value = countryId;
+                    currentView.value = 'details';
+                };
+
+                const handleBackToList = () => {
+                    currentView.value = 'list';
+                    selectedCountryId.value = null;
+                };
+
+                return {
+                    isLoggedIn,
+                    currentUser,
+                    currentView,
+                    selectedCountryId,
+                    handleLogin,
+                    handleLogout,
+                    handleViewCountry,
+                    handleBackToList
+                };
+            }
+        };
+
+        createApp(App).mount('#app');
+    </script>
+
+    <style>
+        /* Global Styles */
+        .app {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .main-content {
+            flex: 1;
+            background-color: #f5f5f5;
+        }
+
+        /* Header Styles */
+        .header {
+            background-color: #667eea;
+            color: white;
+            padding: 0;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        .header-content {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 30px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .app-title h1 {
+            margin: 0;
+            font-size: 24px;
+            font-weight: 600;
+        }
+
+        .user-info {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .username {
+            font-weight: 500;
+        }
+
+        .logout-button {
+            padding: 8px 16px;
+            background-color: #e74c3c;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background-color 0.3s;
+        }
+
+        .logout-button:hover {
+            background-color: #c0392b;
+        }
+
+        /* Login Styles */
+        .login-container {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: calc(100vh - 70px);
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        }
+
+        .login-card {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            width: 100%;
+            max-width: 400px;
+        }
+
+        .login-card h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 30px;
+            font-size: 28px;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            color: #555;
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        .form-input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+            box-sizing: border-box;
+        }
+
+        .form-input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .password-requirements {
+            margin-top: 10px;
+            font-size: 12px;
+        }
+
+        .password-requirements p {
+            margin: 5px 0;
+            padding-left: 20px;
+            position: relative;
+        }
+
+        .password-requirements p::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+
+        .password-requirements p.valid {
+            color: #27ae60;
+        }
+
+        .password-requirements p.valid::before {
+            background-color: #27ae60;
+        }
+
+        .password-requirements p.invalid {
+            color: #e74c3c;
+        }
+
+        .password-requirements p.invalid::before {
+            background-color: #e74c3c;
+        }
+
+        .login-button {
+            width: 100%;
+            padding: 12px;
+            background-color: #667eea;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.3s;
+            margin-top: 20px;
+        }
+
+        .login-button:hover:not(:disabled) {
+            background-color: #5568d3;
+        }
+
+        .login-button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        /* Countries List Styles */
+        .countries-list-container {
+            padding: 30px;
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .countries-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+        }
+
+        .countries-header h2 {
+            margin: 0;
+            color: #333;
+            font-size: 28px;
+        }
+
+        .refresh-button {
+            padding: 10px 20px;
+            background-color: #667eea;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background-color 0.3s;
+        }
+
+        .refresh-button:hover:not(:disabled) {
+            background-color: #5568d3;
+        }
+
+        .refresh-button:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        .error-message {
+            padding: 15px;
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+            border-radius: 4px;
+            margin-bottom: 20px;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+            font-size: 16px;
+        }
+
+        .countries-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 20px;
+        }
+
+        .country-card {
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+            transition: box-shadow 0.3s, transform 0.3s;
+        }
+
+        .country-card:hover {
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+            transform: translateY(-2px);
+        }
+
+        .country-card h3 {
+            margin: 0 0 10px 0;
+            color: #333;
+            font-size: 18px;
+        }
+
+        .country-code {
+            color: #666;
+            margin: 8px 0;
+            font-size: 14px;
+        }
+
+        .view-more-button {
+            width: 100%;
+            padding: 10px;
+            background-color: #27ae60;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+            margin-top: 15px;
+            transition: background-color 0.3s;
+        }
+
+        .view-more-button:hover {
+            background-color: #229954;
+        }
+
+        .empty-message {
+            text-align: center;
+            padding: 40px;
+            color: #999;
+            font-size: 16px;
+        }
+
+        /* Country Details Styles */
+        .country-details-container {
+            padding: 30px;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+
+        .country-header {
+            margin-bottom: 25px;
+        }
+
+        .back-button {
+            padding: 10px 20px;
+            background-color: #667eea;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background-color 0.3s;
+        }
+
+        .back-button:hover {
+            background-color: #5568d3;
+        }
+
+        .country-details-card {
+            background: white;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            padding: 30px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        .country-details-card h2 {
+            margin: 0 0 25px 0;
+            color: #333;
+            font-size: 28px;
+            border-bottom: 2px solid #667eea;
+            padding-bottom: 15px;
+        }
+
+        .details-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 20px;
+            margin-bottom: 30px;
+        }
+
+        .detail-item {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .detail-item.full-width {
+            grid-column: 1 / -1;
+        }
+
+        .detail-item label {
+            font-weight: 600;
+            color: #555;
+            margin-bottom: 5px;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .detail-item p {
+            margin: 0;
+            color: #333;
+            font-size: 16px;
+            padding: 10px;
+            background-color: #f9f9f9;
+            border-radius: 4px;
+            border-left: 3px solid #667eea;
+        }
+
+        .raw-data {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f9f9f9;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .raw-data summary {
+            font-weight: 600;
+            color: #667eea;
+            user-select: none;
+        }
+
+        .raw-data pre {
+            margin-top: 10px;
+            padding: 10px;
+            background-color: #fff;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            overflow-x: auto;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+    </style>
+</body>
+</html>
